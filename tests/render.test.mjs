@@ -201,3 +201,49 @@ test("visibleWidth ignores ANSI and counts ⚡ as two columns", () => {
 	assert.equal(visibleWidth("\x1b[1;33m⚡1\x1b[0m"), 3);
 	assert.equal(visibleWidth("▄▁ │ ↻"), 6);
 });
+
+test("a 5h window Claude Code dropped after its reset shows as 100% left", () => {
+	const input = sample();
+	delete input.rate_limits.five_hour; // the real shape right after a reset
+	const line = strip(render(input, DEFAULTS, env));
+	assert.ok(line.includes("5h 100% left  7d 19% left ↻3d11h"), line);
+	assert.ok(render(input, DEFAULTS, env).includes("\x1b[1;32m100% left"), "green");
+});
+
+test("a dropped 7d window likewise shows 100% left", () => {
+	const input = sample();
+	delete input.rate_limits.seven_day;
+	assert.ok(strip(render(input, DEFAULTS, env)).includes("5h 77% left ↻2h10m  7d 100% left"));
+});
+
+test("0% used renders as 100% left with its reset", () => {
+	const input = sample();
+	input.rate_limits.five_hour.used_percentage = 0;
+	assert.ok(strip(render(input, DEFAULTS, env)).includes("5h 100% left ↻2h10m"));
+});
+
+test("a window whose reset already passed shows 100% left, not the stale %", () => {
+	const input = sample();
+	input.rate_limits.five_hour = { used_percentage: 97, resets_at: NOW / 1000 - 60 };
+	const line = strip(render(input, DEFAULTS, env));
+	assert.ok(line.includes("5h 100% left  7d"), line);
+	assert.ok(!line.includes("3% left"));
+});
+
+test("no plan windows at all (API key, session start) shows no limits, never invented ones", () => {
+	const input = sample();
+	input.rate_limits = {};
+	assert.ok(!strip(render(input, DEFAULTS, env)).includes("left"));
+	delete input.rate_limits;
+	assert.ok(!strip(render(input, DEFAULTS, env)).includes("left"));
+	input.rate_limits = { spend_limit: { used_percentage: 10 } };
+	const line = strip(render(input, DEFAULTS, env));
+	assert.ok(line.includes("spend 90% left") && !line.includes("5h") && !line.includes("7d"), "spend-only stays spend-only");
+});
+
+test("an expired spend limit shows 100% left without stale dollars", () => {
+	const input = sample();
+	input.rate_limits = { spend_limit: { used_percentage: 99, used_usd: 495, limit_usd: 500, resets_at: NOW / 1000 - 1 } };
+	const line = strip(render(input, DEFAULTS, env));
+	assert.ok(line.includes("spend 100% left") && !line.includes("$495"), line);
+});

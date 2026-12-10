@@ -64,14 +64,20 @@ export function duration(seconds) {
 	return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
 }
 
+/** A reset timestamp (epoch s, epoch ms, or ISO string) as epoch ms; NaN if unusable. */
+export function resetTime(value) {
+	let t = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
+	if (!Number.isFinite(t) || t <= 0) return NaN;
+	return t < 1e12 ? t * 1000 : t;
+}
+
 /**
  * Time until a reset, as "35m", "2h09m" or "3d11h". Claude Code sends epoch
  * seconds; epoch ms and ISO strings are accepted too. "" when unknown or past.
  */
 export function resetIn(value, now = Date.now()) {
-	let t = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
-	if (!Number.isFinite(t) || t <= 0) return "";
-	if (t < 1e12) t *= 1000;
+	const t = resetTime(value);
+	if (Number.isNaN(t)) return "";
 	const s = Math.floor((t - now) / 1000);
 	if (s <= 0) return "";
 	const d = Math.floor(s / 86400);
@@ -175,18 +181,28 @@ export function render(input, config = DEFAULTS, env = {}) {
 	// Plan usage left (claude.ai subscriptions) and spend limit (gateways / API orgs)
 	const leftRole = (left) => (left < 10 ? "bad" : left < 30 ? "warn" : "good");
 	const limits = [];
-	for (const [key, label] of [["five_hour", "5h"], ["seven_day", "7d"]]) {
+	// Claude Code drops a window once its resets_at passes and only re-adds it
+	// after the next response, so while the user is on a plan (the other window
+	// is present) a missing window means it just reset: 100% left. With no plan
+	// windows at all (API key, spend-limit only, session start) nothing is shown.
+	const windows = [["five_hour", "5h"], ["seven_day", "7d"]];
+	const onPlan = windows.some(([key]) => isNum(input.rate_limits?.[key]?.used_percentage));
+	for (const [key, label] of onPlan ? windows : []) {
 		const lim = input.rate_limits?.[key];
-		if (!isNum(lim?.used_percentage)) continue;
-		const left = Math.round(clamp(100 - lim.used_percentage, 0, 100));
-		const reset = resetIn(lim.resets_at, now);
+		const known = isNum(lim?.used_percentage);
+		const expired = known && resetTime(lim.resets_at) <= now; // stale window: it has reset
+		const used = known && !expired ? lim.used_percentage : 0;
+		const left = Math.round(clamp(100 - used, 0, 100));
+		const reset = known && !expired ? resetIn(lim.resets_at, now) : "";
 		limits.push(`${label} ${paint(leftRole(left), `${left}% left`)}${reset ? ` ↻${reset}` : ""}`);
 	}
 	const spend = input.rate_limits?.spend_limit;
 	if (isNum(spend?.used_percentage)) {
-		const left = Math.round(clamp(100 - spend.used_percentage, 0, 100));
-		const usdPart = isNum(spend.used_usd) && isNum(spend.limit_usd) ? ` ($${Math.round(spend.used_usd)}/$${Math.round(spend.limit_usd)})` : "";
-		const reset = resetIn(spend.resets_at, now);
+		const expired = resetTime(spend.resets_at) <= now;
+		const left = expired ? 100 : Math.round(clamp(100 - spend.used_percentage, 0, 100));
+		const usdPart =
+			!expired && isNum(spend.used_usd) && isNum(spend.limit_usd) ? ` ($${Math.round(spend.used_usd)}/$${Math.round(spend.limit_usd)})` : "";
+		const reset = expired ? "" : resetIn(spend.resets_at, now);
 		limits.push(`spend ${paint(leftRole(left), `${left}% left`)}${usdPart}${reset ? ` ↻${reset}` : ""}`);
 	}
 	if (limits.length) add("lim", "limits", limits.join("  "));

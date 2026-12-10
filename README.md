@@ -139,6 +139,8 @@ from the network.
 - **Usage limits** come from `rate_limits`, which Claude Code only sends on
   claude.ai subscriptions (Pro, Max, Ultra) or behind a gateway with a spend
   limit, and only after the first response. Otherwise the segment is hidden.
+  Claude Code drops a window when it resets and adds it back after your next
+  response; in between, that window shows `100% left`.
 
 **What a status line can't do:** it redraws when the session changes, not on a
 timer, so there's no live spinner or ticking clock while Claude is working.
