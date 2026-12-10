@@ -10,9 +10,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         node: [22, 24, 26]
+        # One macOS job is enough (plain Node, nothing platform-specific) and
+        # keeps checks from failing when GitHub's macOS runners are backlogged.
+        include:
+          - os: macos-latest
+            node: 26
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
