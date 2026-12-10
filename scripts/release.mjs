@@ -70,7 +70,10 @@ if (/^(patch|minor|major)$/.test(versionArg)) {
 		: versionArg === "minor" ? `${j}.${m + 1}.0`
 		: `${j}.${m}.${p + 1}`;
 }
-if (!isNewer(next, current)) fail(`version ${next} must be greater than current ${current}`);
+// Releasing the version already in package.json is allowed once (the first
+// release, or a retry after a failed run): checked below against the tag and npm.
+const firstOfCurrent = next === current;
+if (!firstOfCurrent && !isNewer(next, current)) fail(`version ${next} must be greater than current ${current}`);
 
 const tag = `v${next}`;
 
@@ -93,6 +96,13 @@ const local = sh("git rev-parse HEAD");
 const remote = sh("git rev-parse origin/main");
 if (local !== remote) fail("local main is not synced with origin/main, push or pull first");
 if (shOk(`git rev-parse ${tag}`)) fail(`tag ${tag} already exists`);
+if (firstOfCurrent) {
+	let onNpm = "";
+	try {
+		onNpm = sh(`npm view ${pkg.name}@${next} version`);
+	} catch {} // E404: package or version not published yet
+	if (onNpm === next) fail(`${pkg.name}@${next} is already on npm; release a newer version`);
+}
 console.log(`  releasing ${pkg.name} ${current} → ${next} (tag ${tag})`);
 
 // --- 2. test gate ----------------------------------------------------------
@@ -128,7 +138,11 @@ console.log(`  found changelog section (${section.split("\n").length} lines)`);
 
 if (dryRun) {
 	step("Dry run, would now:");
-	console.log(`  4. npm version ${next} (no git tag), commit "chore(release): ${tag}", tag ${tag}`);
+	console.log(
+		firstOfCurrent
+			? `  4. keep version ${next} (already in package.json), tag ${tag} on HEAD`
+			: `  4. npm version ${next} (no git tag), commit "chore(release): ${tag}", tag ${tag}`,
+	);
 	console.log("  5. git push origin main --tags");
 	console.log(`  6. gh release create ${tag} --title "${tag}" --notes-file <changelog section>`);
 	console.log("  7. npm publish, poll until live");
@@ -138,10 +152,14 @@ if (dryRun) {
 
 // --- 4. version bump + commit + tag ----------------------------------------
 
-step(`Bumping version to ${next}`);
-sh(`npm version ${next} --no-git-tag-version`);
-sh("git add package.json");
-sh(`git commit -q -m "chore(release): ${tag}"`);
+if (firstOfCurrent) {
+	step(`Releasing ${next} as already set in package.json`);
+} else {
+	step(`Bumping version to ${next}`);
+	sh(`npm version ${next} --no-git-tag-version`);
+	sh("git add package.json");
+	sh(`git commit -q -m "chore(release): ${tag}"`);
+}
 sh(`git tag ${tag}`);
 
 step("Pushing branch and tag");
