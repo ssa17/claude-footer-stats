@@ -1,0 +1,27 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [22, 24, 26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Run regression suite
+        run: npm test
+      - name: Demo image is up to date
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 26
+        run: |
+          node scripts/make-demo.mjs
+          git diff --exit-code demo.svg || (echo "::error::demo.svg is stale, run: npm run demo" && exit 1)
